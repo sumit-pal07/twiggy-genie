@@ -229,7 +229,7 @@ def test_agent_multi_turn_edit_and_swap():
 
 
 def test_signup_login_profile():
-    email = f"user-{id(object())}@example.com"
+    email = f"user-{id(object())}@gmail.com"
     res = client.post("/api/auth/signup", json={
         "name": "Test", "email": email, "password": "secret123", "city": "Pune",
         "diet": "jain", "allergens": ["gluten"], "budget": 400, "address": "FC Road"})

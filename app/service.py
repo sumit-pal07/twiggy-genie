@@ -450,3 +450,31 @@ def list_orders(user: dict) -> list[dict]:
     mine = [o for o in STORE.orders.values() if o["user_id"] == user["id"]]
     mine.sort(key=lambda o: -o["placed_at"])
     return [order_view(user, o) for o in mine]
+
+
+def suggested_dishes(user: dict, limit: int = 8) -> dict:
+    """Safe dish suggestions for the web page: same guardrails as ordering,
+    in the user's city, within budget, best-rated restaurants first."""
+    budget = user.get("budget")
+    picks = []
+    for dish in STORE.dishes.values():
+        r = STORE.restaurants[dish["restaurant_id"]]
+        if r["city"] != user.get("city") or not r.get("is_open", True):
+            continue
+        if guardrail_block(user, dish):
+            continue
+        if budget and dish["price"] + DELIVERY_FEE > budget:
+            continue
+        picks.append((r.get("rating", 0), dish, r))
+    picks.sort(key=lambda x: (-x[0], x[1]["price"]))
+    seen, out = set(), []
+    for rating, dish, r in picks:
+        if dish["name"] in seen:
+            continue
+        seen.add(dish["name"])
+        out.append({"dish_id": dish["id"], "name": dish["name"], "price": dish["price"],
+                    "restaurant_name": r["name"], "cuisine": r["cuisine"],
+                    "rating": rating, "eta_minutes": dish_eta(user, dish)})
+        if len(out) >= limit:
+            break
+    return {"suggestions": out}

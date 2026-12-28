@@ -105,6 +105,9 @@ async def health():
 
 @app.post("/api/auth/signup")
 async def signup(body: SignupIn):
+    import re as _re
+    if not _re.fullmatch(r"[A-Za-z0-9._%+-]+@gmail\.com", body.email.strip(), _re.IGNORECASE):
+        raise ToolError("invalid_email", "Please enter a valid Gmail address (example: yourname@gmail.com).")
     try:
         user = STORE.create_user(name=body.name, email=body.email, password=body.password,
                                  city=body.city, diet=body.diet, allergens=body.allergens,
@@ -172,6 +175,11 @@ async def restaurants(query: str | None = None, cuisine: str | None = None,
 @app.get("/api/restaurants/{restaurant_id}/menu")
 async def menu(restaurant_id: str, authorization: str | None = Header(default=None)):
     return service.get_menu(require_user(authorization), restaurant_id)
+
+
+@app.get("/api/suggestions")
+async def suggestions(authorization: str | None = Header(default=None)):
+    return service.suggested_dishes(require_user(authorization))
 
 
 @app.get("/api/cart")

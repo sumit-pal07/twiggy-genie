@@ -45,7 +45,15 @@
     <h1>Twiggy <span>Genie</span></h1>
     <p>Order food from any AI assistant, over MCP — with diet, allergen &amp; budget guardrails in code.</p>
   </div>
-  <div id="who" class="muted"></div>
+  <div style="position:relative">
+    <button id="profileBtn" class="ghost hidden">👤 Profile</button>
+    <div id="profileMenu" class="card hidden" style="position:absolute; right:0; top:calc(100% + 8px); width:280px; z-index:10">
+      <h3>Your profile (guardrails)</h3>
+      <div id="profileTop" class="muted">—</div>
+      <p class="muted">Genie can never add a dish that breaks these — the check is in server code, not in a prompt.</p>
+      <button class="ghost" id="logoutBtnTop">Log out</button>
+    </div>
+  </div>
 </header>
 
 <section id="authCard" class="card">
@@ -60,7 +68,7 @@
   <h3>Sign up</h3>
   <div class="stack">
     <label>Name</label><input id="suName" type="text" placeholder="Your name">
-    <label>Email</label><input id="suEmail" type="email" placeholder="you@example.com">
+    <label>Email</label><input id="suEmail" type="email" placeholder="yourname@gmail.com" pattern="[A-Za-z0-9._%+\-]+@gmail\.com" title="Enter a valid Gmail address, e.g. yourname@gmail.com" required>
     <label>Password</label><input id="suPassword" type="password">
     <label>City</label>
     <select id="suCity"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
@@ -95,18 +103,16 @@
   </section>
   <aside>
     <section class="card">
+      <h3>Suggested for you</h3>
+      <div id="suggestions"><p class="muted">Loading…</p></div>
+    </section>
+    <section class="card" style="margin-top:16px">
       <h3>Live cart</h3>
       <div id="cart"><p class="muted">Cart is empty.</p></div>
       <form class="row">
         <button type="button" id="confirmBtn" style="flex:1">Confirm order (yes)</button>
         <button type="button" id="clearBtn" class="ghost">Clear</button>
       </form>
-    </section>
-    <section class="card" style="margin-top:16px">
-      <h3>Your profile (guardrails)</h3>
-      <div id="profile" class="muted">—</div>
-      <p class="muted">Genie can never add a dish that breaks these — the check is in server code, not in a prompt.</p>
-      <button class="ghost" id="logoutBtn">Log out</button>
     </section>
   </aside>
 </main>
@@ -148,8 +154,8 @@ function renderCart(cart) {
       (cart.budget ? ' <span class="muted">(budget Rs ' + cart.budget + ')</span>' : '') + '</div>';
 }
 function renderProfile(u) {
-  $('who').textContent = u.name + ' · ' + u.city;
-  $('profile').innerHTML = 'Diet: <b>' + u.diet + '</b><br>Allergens: <b>' +
+  $('profileBtn').textContent = '👤 ' + u.name; $('profileBtn').classList.remove('hidden');
+  $('profileTop').innerHTML = 'Diet: <b>' + u.diet + '</b><br>Allergens: <b>' +
     (u.allergens.join(', ') || 'none') + '</b><br>Budget: <b>' +
     (u.budget ? 'Rs ' + u.budget : 'not set') + '</b><br>City: <b>' + u.city + '</b>' +
     (u.address ? '<br>Address: ' + u.address : '');
@@ -158,6 +164,13 @@ async function enterApp(user) {
   $('authCard').classList.add('hidden'); $('app').classList.remove('hidden');
   renderProfile(user);
   const data = await api('/api/cart'); renderCart(data.cart);
+  try { const sg = await api('/api/suggestions');
+    $('suggestions').innerHTML = sg.suggestions.length ? sg.suggestions.map(d =>
+      '<div class="cart-item"><span><b>' + d.name + '</b><br><span class="muted">' +
+      d.restaurant_name + ' · ' + d.cuisine + ' · ★' + d.rating + ' · ' + d.eta_minutes + ' min</span></span>' +
+      '<span>Rs ' + d.price + ' <button class="ghost" onclick="addDish(\'' + d.dish_id + '\')">Add</button></span></div>').join('')
+      : '<p class="muted">No safe suggestions right now.</p>';
+  } catch (e) { $('suggestions').innerHTML = '<p class="muted">Suggestions unavailable.</p>'; }
   if (!$('chat').children.length)
     addMsg('Hi ' + user.name + '! Tell me what you feel like eating — I will only pick dishes that fit your diet, allergens and budget, and I will always confirm before placing an order.', 'genie');
 }
@@ -172,6 +185,8 @@ $('loginForm').onsubmit = async e => {
 };
 $('signupForm').onsubmit = async e => {
   e.preventDefault();
+  if (!/^[A-Za-z0-9._%+-]+@gmail\.com$/i.test($('suEmail').value.trim())) {
+    $('authMsg').textContent = 'Please enter a valid Gmail address (example: yourname@gmail.com).'; return; }
   try {
     const data = await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({
       name: $('suName').value || 'Guest', email: $('suEmail').value,
@@ -183,7 +198,10 @@ $('signupForm').onsubmit = async e => {
     await enterApp(data.user);
   } catch (err) { $('authMsg').textContent = err.message; }
 };
-$('logoutBtn').onclick = () => { token = ''; localStorage.removeItem('twiggy_token'); location.reload(); };
+window.addDish = async id => { try { const d = await api('/api/cart/items', { method:'POST', body: JSON.stringify({dish_id:id, quantity:1}) }); renderCart(d.cart); } catch(err){ addMsg(err.message,'genie'); } };
+$('profileBtn').onclick = () => $('profileMenu').classList.toggle('hidden');
+document.addEventListener('click', e => { if (!e.target.closest('#profileBtn') && !e.target.closest('#profileMenu')) $('profileMenu').classList.add('hidden'); });
+$('logoutBtnTop').onclick = () => { token = ''; localStorage.removeItem('twiggy_token'); location.reload(); };
 $('clearBtn').onclick = async () => { const d = await api('/api/cart/clear', { method: 'POST' }); renderCart(d.cart); };
 $('confirmBtn').onclick = () => sendChat('yes');
 document.querySelectorAll('.chip').forEach(c => c.onclick = () => sendChat(c.textContent));
@@ -205,7 +223,6 @@ async function sendChat(message) {
       for (const ev of events) {
         const type = (ev.match(/event: (\w+)/) || [])[1];
         const data = JSON.parse((ev.match(/data: (.*)/s) || [])[1] || '{}');
-        if (type === 'tool_call') bubble.before(toolEl(data));
         if (type === 'token') { bubble.textContent += data.text; $('chat').scrollTop = $('chat').scrollHeight; }
         if (type === 'done') renderCart(data.cart);
       }
