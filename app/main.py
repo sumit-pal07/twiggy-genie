@@ -94,6 +94,11 @@ async def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/landing")
+async def landing():
+    return FileResponse(STATIC / "landing.html")
+
+
 @app.get("/api/health")
 async def health():
     return {"ok": True, "restaurants": len(STORE.restaurants), "dishes": len(STORE.dishes),
