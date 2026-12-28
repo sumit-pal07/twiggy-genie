@@ -38,7 +38,10 @@
   .hidden { display:none !important; }
   /* dish/restaurant tiles: offline gradient placeholders, no external images */
   .tile { width:52px; height:52px; border-radius:10px; flex:0 0 52px; display:flex; align-items:center;
-          justify-content:center; font-weight:800; font-size:17px; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.45); }
+          justify-content:center; font-weight:800; font-size:17px; color:#fff; text-shadow:0 1px 3px rgba(0,0,0,.45);
+          position:relative; overflow:hidden; }
+  .tile img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .tile.small { width:40px; height:40px; flex-basis:40px; font-size:13px; }
   .dish-row { display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
   .dish-row .grow { flex:1; min-width:0; }
   .heart { background:transparent; border:none; font-size:18px; cursor:pointer; color:var(--muted); padding:2px 4px; }
@@ -259,10 +262,44 @@ async function api(path, opts = {}) {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const CUISINE_HUES = { 'Biryani':28,'North Indian':16,'South Indian':42,'Chinese':0,'Seafood':200,
   'Healthy':130,'Street Food':48,'Desserts':320,'Italian':90,'Continental':260 };
-function tile(name, cuisine) {
+/* Real food photos (Unsplash, stable photo IDs, each verified HTTP 200).
+   Gradient tile stays underneath as fallback if an image fails to load. */
+const U = id => `https://images.unsplash.com/photo-${id}?w=200&q=80&auto=format&fit=crop`;
+const DISH_IMAGES = [
+  [/biryani/i, U('1563379091339-03b21ab4a4f8')],
+  [/dosa/i, U('1630383249896-424e482df921')],
+  [/idli|vada|upma/i, U('1589301760014-d929f3979dbc')],
+  [/butter chicken|chettinad|rogan|kung pao/i, U('1631452180519-c014fe946bc7')],
+  [/paneer|dal makhani|kadai/i, U('1585937421612-70a008356fbe')],
+  [/thali|chole|paratha/i, U('1565557623262-b51c2513a641')],
+  [/noodle/i, U('1585032226651-759b368d7246')],
+  [/manchurian|schezwan|fried rice|chilli/i, U('1525755662778-989d0524087e')],
+  [/fish|crab|prawn/i, U('1535399831218-d5bd36d1a6b3')],
+  [/brownie|chocolate/i, U('1606313564200-e75d5e30476c')],
+  [/salad|sprouts|quinoa|millet|khichdi/i, U('1512621776951-a57141f2eefd')],
+  [/chaat|pani puri|bhel|dabeli|vada pav|pav bhaji|kathi/i, U('1601050690597-df0568f70950')],
+  [/gulab jamun|rasmalai|custard|chikki/i, U('1551024506-0bccd828d307')],
+  [/lemon rice|jeera rice/i, U('1512058564366-18510be2db19')],
+  [/grilled chicken bowl/i, U('1546069901-ba9599a7e63c')],
+];
+const CUISINE_IMAGES = {
+  'Biryani': U('1589302168068-964664d93dc0'),
+  'North Indian': U('1585937421612-70a008356fbe'),
+  'South Indian': U('1630383249896-424e482df921'),
+  'Chinese': U('1585032226651-759b368d7246'),
+  'Seafood': U('1559847844-5315695dadae'),
+  'Healthy': U('1512621776951-a57141f2eefd'),
+  'Street Food': U('1601050690597-df0568f70950'),
+  'Desserts': U('1551024506-0bccd828d307'),
+};
+function foodImage(name, cuisine) {
+  for (const [re, url] of DISH_IMAGES) if (re.test(name)) return url;
+  return CUISINE_IMAGES[cuisine] || U('1504674900247-0877df9cc836');
+}
+function tile(name, cuisine, small) {
   const hue = CUISINE_HUES[cuisine] ?? (name.split('').reduce((a,c)=>a+c.charCodeAt(0),0) % 360);
   const initials = name.split(/\s+/).filter(w=>/[A-Za-z]/.test(w[0])).slice(0,2).map(w=>w[0].toUpperCase()).join('');
-  return `<div class="tile" style="background:linear-gradient(135deg,hsl(${hue},72%,46%),hsl(${(hue+40)%360},72%,32%))">${initials}</div>`;
+  return `<div class="tile${small?' small':''}" style="background:linear-gradient(135deg,hsl(${hue},72%,46%),hsl(${(hue+40)%360},72%,32%))">${initials}<img src="${foodImage(name, cuisine)}" alt="${esc(name)}" loading="lazy" onerror="this.remove()"></div>`;
 }
 function toast(text) {
   const d = document.createElement('div'); d.className = 'toast'; d.textContent = text;
@@ -293,7 +330,7 @@ function renderCart(cart) {
   if (!cart || !cart.items.length) { $('cart').innerHTML = `<p class="muted">${T().emptyCart}</p>`; return; }
   $('cart').innerHTML =
     '<p class="muted">From ' + esc(cart.restaurant_name) + '</p>' +
-    cart.items.map(i => `<div class="cart-item"><span>${esc(i.name)}</span>
+    cart.items.map(i => `<div class="cart-item">${tile(i.name, i.cuisine, true)}<span style="flex:1">${esc(i.name)}</span>
       <span class="qty"><button class="ghost small" onclick="setQty('${i.dish_id}',${i.quantity-1})">−</button>
       ${i.quantity} <button class="ghost small" onclick="setQty('${i.dish_id}',${i.quantity+1})">+</button></span>
       <span>Rs ${i.line_total}</span></div>`).join('') +
