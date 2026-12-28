@@ -96,7 +96,9 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "restaurants": len(STORE.restaurants), "dishes": len(STORE.dishes)}
+    return {"ok": True, "restaurants": len(STORE.restaurants), "dishes": len(STORE.dishes),
+            "persistent": bool(STORE.db_path),
+            "llm": bool(os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY"))}
 
 
 # --------------------------------------------------------------------------
@@ -199,6 +201,42 @@ async def set_item(dish_id: str, body: dict, authorization: str | None = Header(
     return service.set_cart_quantity(user, dish_id, int(body.get("quantity", 0)))
 
 
+@app.get("/api/search")
+async def search(query: str | None = None, cuisine: str | None = None,
+                 veg_type: str | None = None, min_price: float | None = None,
+                 max_price: float | None = None, min_rating: float | None = None,
+                 limit: int = 24, authorization: str | None = Header(default=None)):
+    return service.search_dishes(require_user(authorization), query=query, cuisine=cuisine,
+                                 veg_type=veg_type, min_price=min_price, max_price=max_price,
+                                 min_rating=min_rating, limit=limit)
+
+
+@app.get("/api/favorites")
+async def favorites(authorization: str | None = Header(default=None)):
+    return {"favorites": service.list_favorites(require_user(authorization))}
+
+
+@app.post("/api/favorites/{kind}/{item_id}")
+async def toggle_favorite(kind: str, item_id: str,
+                          authorization: str | None = Header(default=None)):
+    return service.toggle_favorite(require_user(authorization), kind, item_id)
+
+
+@app.post("/api/cart/coupon")
+async def apply_coupon(body: dict, authorization: str | None = Header(default=None)):
+    return service.apply_coupon(require_user(authorization), body.get("code", ""))
+
+
+@app.delete("/api/cart/coupon")
+async def remove_coupon(authorization: str | None = Header(default=None)):
+    return service.remove_coupon(require_user(authorization))
+
+
+@app.get("/api/coupons")
+async def coupons():
+    return {"coupons": [{"code": c, "label": v["label"]} for c, v in service.COUPONS.items()]}
+
+
 @app.post("/api/cart/clear")
 async def clear_cart(authorization: str | None = Header(default=None)):
     return service.clear_cart(require_user(authorization))
@@ -223,6 +261,33 @@ async def orders(authorization: str | None = Header(default=None)):
 @app.get("/api/orders/{order_id}")
 async def track(order_id: str, authorization: str | None = Header(default=None)):
     return service.track_order(require_user(authorization), order_id)
+
+
+@app.post("/api/orders/{order_id}/reorder")
+async def reorder(order_id: str, authorization: str | None = Header(default=None)):
+    return service.reorder(require_user(authorization), order_id)
+
+
+@app.post("/api/orders/{order_id}/pay")
+async def pay(order_id: str, body: dict, authorization: str | None = Header(default=None)):
+    return service.pay_order(require_user(authorization), order_id, body.get("upi_id", ""))
+
+
+@app.get("/api/restaurants/{restaurant_id}/reviews")
+async def reviews(restaurant_id: str, authorization: str | None = Header(default=None)):
+    return service.restaurant_reviews(require_user(authorization), restaurant_id)
+
+
+@app.post("/api/restaurants/{restaurant_id}/reviews")
+async def add_review(restaurant_id: str, body: dict,
+                     authorization: str | None = Header(default=None)):
+    return service.add_review(require_user(authorization), restaurant_id,
+                              body.get("rating", 0), body.get("text", ""))
+
+
+@app.get("/api/notifications")
+async def notifications(authorization: str | None = Header(default=None)):
+    return service.list_notifications(require_user(authorization))
 
 
 @app.post("/api/orders/{order_id}/cancel")

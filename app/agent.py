@@ -95,10 +95,28 @@ def llm_slots(text: str) -> dict | None:
     The LLM only fills the same slots the rule parser fills; execution and
     guardrails are unchanged. Any failure falls back to rules silently.
     """
-    key = os.environ.get("GROQ_API_KEY") or os.environ.get("GEMINI_API_KEY")
-    if not key:
+    groq_key = os.environ.get("GROQ_API_KEY")
+    gemini_key = os.environ.get("GEMINI_API_KEY")
+    if not groq_key and not gemini_key:
         return None
-    try:  # Groq's OpenAI-compatible endpoint; Gemini users can adapt the URL.
+    if gemini_key and not groq_key:
+        try:  # Gemini generateContent REST API.
+            prompt = ("Extract food-order slots as JSON only: dish_hint, cuisine, "
+                      "budget, max_eta, spicy, light, quantity. Use null when "
+                      f"absent. Request: {text}")
+            body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode()
+            model = os.environ.get("LLM_MODEL", "gemini-2.0-flash")
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                data=body, headers={"Content-Type": "application/json",
+                                    "x-goog-api-key": gemini_key})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                content = json.load(resp)["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(content[content.index("{"):content.rindex("}") + 1])
+        except Exception:
+            return None
+    key = groq_key
+    try:  # Groq's OpenAI-compatible endpoint.
         body = json.dumps({
             "model": os.environ.get("LLM_MODEL", "llama-3.1-8b-instant"),
             "messages": [

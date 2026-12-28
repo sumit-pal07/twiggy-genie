@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import secrets
+import sqlite3
 import threading
 import time
 import uuid
@@ -73,6 +74,11 @@ class Store:
         self.orders: dict[str, dict] = {}         # order_id -> order
         self.previews: dict[str, dict] = {}       # confirmation_id -> preview
         self.agent_state: dict[str, dict] = {}    # user_id -> chat state
+        self.favorites: dict[str, dict] = {}      # user_id -> {dishes:[], restaurants:[]}
+        self.reviews: list[dict] = []             # user-written reviews
+        self.notifications: list[dict] = []       # in-page + email-stub log
+        self.db_path = self._db_path()
+        self._load_persisted()
         self._seed_demo_user()
 
     # -- users ------------------------------------------------------------
@@ -103,8 +109,10 @@ class Store:
             self.users[user_id] = user
             if email:
                 self.users_by_email[email] = user_id
-            self.carts[user_id] = {"restaurant_id": None, "items": {}}
+            self.carts[user_id] = {"restaurant_id": None, "items": {}, "coupon": None}
             self.agent_state[user_id] = {}
+            self.favorites.setdefault(user_id, {"dishes": [], "restaurants": []})
+            self.persist()
             return user
 
     def issue_token(self, user_id: str) -> str:
@@ -119,9 +127,71 @@ class Store:
         user_id = self.tokens.get(token.strip())
         return self.users.get(user_id) if user_id else None
 
+    # -- optional SQLite persistence --------------------------------------
+    # Set TWIGGY_DB_PATH=/path/to/twiggy.db (or DATABASE_URL=sqlite:////path)
+    # and users/orders/favorites/reviews/notifications survive restarts.
+    # Default (env unset) stays pure in-memory, which is what serverless
+    # hosts like Vercel need (their filesystem is ephemeral/read-only, so
+    # state there can still reset between cold starts — documented).
+    @staticmethod
+    def _db_path() -> str | None:
+        path = os.environ.get("TWIGGY_DB_PATH")
+        if path:
+            return path
+        url = os.environ.get("DATABASE_URL", "")
+        if url.startswith("sqlite:///"):
+            return url[len("sqlite:///"):]
+        return None  # Postgres URLs are documented, not bundled (no driver dep)
+
+    def persist(self) -> None:
+        if not self.db_path:
+            return
+        try:
+            state = {"users": self.users, "orders": self.orders,
+                     "favorites": self.favorites, "reviews": self.reviews,
+                     "notifications": self.notifications[-200:]}
+            with sqlite3.connect(self.db_path) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)")
+                db.execute("INSERT OR REPLACE INTO kv VALUES ('state', ?)",
+                           (json.dumps(state),))
+        except Exception:
+            pass  # persistence must never break ordering
+
+    def _load_persisted(self) -> None:
+        if not self.db_path:
+            return
+        try:
+            with sqlite3.connect(self.db_path) as db:
+                row = db.execute("SELECT v FROM kv WHERE k='state'").fetchone()
+            if not row:
+                return
+            state = json.loads(row[0])
+            self.users = state.get("users", {})
+            self.users_by_email = {u["email"]: uid for uid, u in self.users.items() if u.get("email")}
+            self.orders = state.get("orders", {})
+            self.favorites = state.get("favorites", {})
+            self.reviews = state.get("reviews", [])
+            self.notifications = state.get("notifications", [])
+            for uid in self.users:
+                self.carts[uid] = {"restaurant_id": None, "items": {}, "coupon": None}
+                self.agent_state[uid] = {}
+                self.favorites.setdefault(uid, {"dishes": [], "restaurants": []})
+        except Exception:
+            pass
+
+    def notify(self, user: dict, text: str) -> None:
+        """In-page notification + email stub (logged only; no real sending
+        unless an operator wires SMTP themselves — no config, no send)."""
+        entry = {"user_id": user["id"], "text": text, "at": int(time.time()),
+                 "email_stub": f"[email stub] to {user.get('email') or 'n/a'}: {text}"}
+        with self.lock:
+            self.notifications.append(entry)
+        print(entry["email_stub"])
+        self.persist()
+
     def _seed_demo_user(self) -> None:
         # Documented demo login so reviewers can try the app immediately.
-        if os.environ.get("TWIGGY_NO_DEMO") == "1":
+        if os.environ.get("TWIGGY_NO_DEMO") == "1" or "demo@twiggy.local" in self.users_by_email:
             return
         self.create_user(
             name="Demo User", email="demo@twiggy.local", password="demo1234",

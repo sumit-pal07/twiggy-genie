@@ -62,14 +62,30 @@ speaks Streamable HTTP can connect with the bearer token.
 | M4 Genie agent | ✅ NL ordering on the same tools, multi-turn edits ("make it two", "swap paneer for dal"), clarifying questions, cart summary + explicit confirmation, large-order re-ask (> Rs 2,000 / qty ≥ 5) | `app/agent.py` |
 | M5 Guardrails | ✅ Allergen + diet (incl. Jain) + budget blocks in code on every add/preview/place; menu text sanitized as data (injection defence); confirmation-id flow | `app/service.py` |
 | M6 Evals | ✅ All 40 sample intents run end-to-end; see results below | `evals/run_evals.py` |
-| Web app | ✅ Single-page vanilla JS, SSE streaming chat, visible tool calls, live cart panel, login/signup/profile | `static/index.html` |
+| Web app | ✅ Single-page vanilla JS, SSE streaming chat (tool calls hidden), live cart, suggested dishes, profile dropdown, Gmail-only signup | `static/index.html` |
+
+### Web-app extras (post-Round-2 improvements)
+
+- **Dish tiles** — offline cuisine-gradient placeholders with initials (no external images).
+- **Browse search + filters** — `GET /api/search` (query/cuisine/veg-type/price/rating); guardrail-blocked dishes are marked, never addable.
+- **Order tracking timeline** — placed→confirmed→preparing→on the way→delivered progress bar, polled every 10s with status-change toasts.
+- **Reorder** — one click from past orders (`POST /api/orders/{id}/reorder`); guardrails/budget re-checked, skipped items reported.
+- **Favorites** — heart dishes/restaurants (`/api/favorites`), saved per user.
+- **Cart quantity +/−**, **coupons** (`GENIE10` 10% off, `FIRST50` Rs 50 off ≥ Rs 299, `FREEDEL` free delivery ≥ Rs 199) applied in cart/preview/order totals.
+- **Ratings & reviews** — restaurant view with seeded review snippets; users can post a review after a delivered order from that restaurant.
+- **Dark/light theme** and **Hindi/English UI toggle** (labels, greeting, chips; agent replies stay English), both persisted in localStorage.
+- **Voice input** via Web Speech API (mic button; graceful fallback message where unsupported).
+- **Dummy UPI checkout** — QR placeholder + UPI-id validation, marks the order paid; no real money moves.
+- **Notifications** — in-page toasts + `GET /api/notifications`; email is a log-only stub (no sending without operator SMTP config).
+- **Optional LLM chat** — set `GROQ_API_KEY` or `GEMINI_API_KEY` and the LLM fills intent slots; rule-based parser is the default/fallback, guardrails unchanged either way.
+- **Optional persistence** — set `TWIGGY_DB_PATH=/path/twiggy.db` (or `DATABASE_URL=sqlite:////path`) and users/orders/favorites/reviews survive restarts via SQLite. Default is in-memory; on serverless hosts (Vercel) the filesystem is ephemeral, so state there can still reset between cold starts. Postgres URLs are not bundled (no driver dependency) — SQLite is the supported persistent option.
 
 ## Evals (M6) — real run
 
 ```bash
 pip install -r requirements-dev.txt
 python evals/run_evals.py     # writes evals/results.json
-python -m pytest tests/ -q    # 16 tests
+python -m pytest tests/ -q    # 21 tests
 ```
 
 Latest run (24 Dec 2026, in-process via the real HTTP API):
@@ -80,7 +96,7 @@ Latest run (24 Dec 2026, in-process via the real HTTP API):
 | Task success | **40 / 40 (100%)** |
 | Guardrail violations | **0** |
 | Avg turns per intent | 1.0 |
-| Unit/integration tests | **16 passed** |
+| Unit/integration tests | **21 passed** (16 contract + 5 feature) |
 
 Success means the intent's `expect` block held: diet/allergen/budget
 respected, confirmation asked before ordering, clarifying question on vague
@@ -140,3 +156,9 @@ ship", README must include an AI usage log):
 - All eval/test numbers above are from actually running the code, not
   estimates. No secrets are committed; `.env` is git-ignored and
   `.env.example` contains placeholders only.
+- Post-Round-2 web-app improvements (tiles, browse/filters, tracking
+  timeline, reorder, favorites, coupons, reviews, theme/Hindi toggles,
+  voice input, dummy UPI, notifications, optional LLM/SQLite hooks) were
+  also built with AI assistance (Muse) at the author's request, with
+  tests added in `tests/test_features.py`; the MCP contract and guardrails
+  were left unchanged.

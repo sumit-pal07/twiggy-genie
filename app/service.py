@@ -223,14 +223,61 @@ def cart_view(user: dict) -> dict:
                       "unit_price": dish["price"], "line_total": line,
                       "restaurant_id": dish["restaurant_id"]})
     fee = DELIVERY_FEE if items else 0
+    coupon = cart.get("coupon")
+    discount = coupon_discount(coupon, subtotal) if items else 0
+    total = subtotal + fee - discount
     return {
         "restaurant_id": cart["restaurant_id"],
         "restaurant_name": (STORE.restaurants[cart["restaurant_id"]]["name"]
                             if cart["restaurant_id"] else None),
         "items": items, "subtotal": subtotal, "delivery_fee": fee,
-        "total": subtotal + fee, "budget": user.get("budget"),
-        "within_budget": user.get("budget") is None or subtotal + fee <= user["budget"],
+        "coupon": coupon if discount else None, "discount": discount,
+        "total": total, "budget": user.get("budget"),
+        "within_budget": user.get("budget") is None or total <= user["budget"],
     }
+
+
+COUPONS = {
+    "GENIE10": {"kind": "percent", "value": 10, "min_subtotal": 0,
+                "label": "10% off subtotal"},
+    "FIRST50": {"kind": "flat", "value": 50, "min_subtotal": 299,
+                "label": "Rs 50 off above Rs 299"},
+    "FREEDEL": {"kind": "flat", "value": DELIVERY_FEE, "min_subtotal": 199,
+                "label": "Free delivery above Rs 199"},
+}
+
+
+def coupon_discount(code, subtotal: int) -> int:
+    spec = COUPONS.get(str(code or "").upper())
+    if not spec or subtotal < spec["min_subtotal"]:
+        return 0
+    if spec["kind"] == "percent":
+        return round(subtotal * spec["value"] / 100)
+    return min(spec["value"], subtotal)
+
+
+def apply_coupon(user: dict, code: str) -> dict:
+    code = str(code or "").strip().upper()
+    spec = COUPONS.get(code)
+    if not spec:
+        raise ToolError("bad_coupon", f"Coupon {code or '(empty)'} is not valid. "
+                                      f"Try: {', '.join(COUPONS)}.")
+    view = cart_view(user)
+    if not view["items"]:
+        raise ToolError("empty_cart", "Add something to the cart before applying a coupon.")
+    if view["subtotal"] < spec["min_subtotal"]:
+        raise ToolError("coupon_minimum",
+                        f"{code} needs a subtotal of at least Rs {spec['min_subtotal']} "
+                        f"(yours is Rs {view['subtotal']}).")
+    with STORE.lock:
+        STORE.carts[user["id"]]["coupon"] = code
+    return {"coupon": code, "label": spec["label"], "cart": cart_view(user)}
+
+
+def remove_coupon(user: dict) -> dict:
+    with STORE.lock:
+        STORE.carts[user["id"]]["coupon"] = None
+    return {"cart": cart_view(user)}
 
 
 def _check_budget(user: dict, new_total: int) -> None:
@@ -299,7 +346,7 @@ def set_cart_quantity(user: dict, dish_id: str, quantity: int) -> dict:
 
 def clear_cart(user: dict) -> dict:
     with STORE.lock:
-        STORE.carts[user["id"]] = {"restaurant_id": None, "items": {}}
+        STORE.carts[user["id"]] = {"restaurant_id": None, "items": {}, "coupon": None}
     return {"cart": cart_view(user)}
 
 
@@ -316,7 +363,7 @@ def clear_cart(user: dict) -> dict:
 
 def _cart_fingerprint(user: dict) -> str:
     cart = STORE.carts[user["id"]]
-    payload = json.dumps({"r": cart["restaurant_id"], "items": cart["items"]}, sort_keys=True)
+    payload = json.dumps({"r": cart["restaurant_id"], "items": cart["items"], "coupon": cart.get("coupon")}, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -388,12 +435,17 @@ def place_order(user: dict, confirmation_id: str | None) -> dict:
             "id": order_id, "user_id": user["id"],
             "restaurant_id": view["restaurant_id"], "restaurant_name": view["restaurant_name"],
             "items": view["items"], "subtotal": view["subtotal"],
-            "delivery_fee": view["delivery_fee"], "total": view["total"],
+            "delivery_fee": view["delivery_fee"], "discount": view["discount"],
+            "coupon": view["coupon"], "total": view["total"], "paid": False,
+            "payment_method": None,
             "eta_minutes": eta, "placed_at": time.time(), "cancelled": False,
             "address": user.get("address", ""), "city": user.get("city"),
         }
         STORE.orders[order_id] = order
-        STORE.carts[user["id"]] = {"restaurant_id": None, "items": {}}
+        STORE.carts[user["id"]] = {"restaurant_id": None, "items": {}, "coupon": None}
+    STORE.notify(user, f"Order {order_id} placed from {view['restaurant_name']} "
+                       f"for Rs {view['total']}.")
+    STORE.persist()
     return {"order": order_view(user, order),
             "message": f"Order {order_id} placed. ETA about {eta} minutes."}
 
@@ -416,8 +468,9 @@ def order_status(order: dict) -> str:
 
 
 def order_view(user: dict, order: dict) -> dict:
-    return {k: order[k] for k in ("id", "restaurant_id", "restaurant_name", "items",
-                                  "subtotal", "delivery_fee", "total", "eta_minutes",
+    return {k: order.get(k) for k in ("id", "restaurant_id", "restaurant_name", "items",
+                                  "subtotal", "delivery_fee", "discount", "coupon",
+                                  "total", "paid", "payment_method", "eta_minutes",
                                   "address", "city")} | {
         "status": order_status(order),
         "placed_at": int(order["placed_at"]),
@@ -443,6 +496,8 @@ def cancel_order(user: dict, order_id: str) -> dict:
             raise ToolError("cannot_cancel",
                             f"Order {order['id']} is already '{status}' and cannot be cancelled.")
         order["cancelled"] = True
+    STORE.notify(user, f"Order {order['id']} cancelled.")
+    STORE.persist()
     return {"order": order_view(user, order), "message": f"Order {order['id']} cancelled."}
 
 
@@ -473,8 +528,156 @@ def suggested_dishes(user: dict, limit: int = 8) -> dict:
             continue
         seen.add(dish["name"])
         out.append({"dish_id": dish["id"], "name": dish["name"], "price": dish["price"],
+                    "restaurant_id": r["id"], "veg_type": dish["veg_type"],
                     "restaurant_name": r["name"], "cuisine": r["cuisine"],
                     "rating": rating, "eta_minutes": dish_eta(user, dish)})
         if len(out) >= limit:
             break
     return {"suggestions": out}
+
+
+# --------------------------------------------------------------------------
+# Browse search, favorites, reorder, reviews, payment, notifications
+# (web-app features; MCP tool set stays exactly the brief's 8)
+# --------------------------------------------------------------------------
+
+def search_dishes(user: dict, query=None, cuisine=None, veg_type=None,
+                  min_price=None, max_price=None, min_rating=None, limit=24) -> dict:
+    """Browse dishes without chat. Guardrail-blocked dishes are marked
+    safe_for_user=False (never silently hidden, never addable)."""
+    out = []
+    for dish in STORE.dishes.values():
+        r = STORE.restaurants[dish["restaurant_id"]]
+        if r["city"] != user.get("city"):
+            continue
+        if query and query.lower() not in (dish["name"] + " " + r["name"] + " " + r["cuisine"]).lower():
+            continue
+        if cuisine and cuisine.lower() not in r["cuisine"].lower():
+            continue
+        if veg_type and dish["veg_type"] != veg_type:
+            continue
+        if min_price is not None and dish["price"] < float(min_price):
+            continue
+        if max_price is not None and dish["price"] > float(max_price):
+            continue
+        if min_rating is not None and dish["rating"] < float(min_rating):
+            continue
+        view = dish_view(user, dish)
+        view.update({"restaurant_name": r["name"], "cuisine": r["cuisine"],
+                     "restaurant_rating": r["rating"], "is_open": r["is_open"]})
+        out.append(view)
+    out.sort(key=lambda v: (not v["safe_for_user"], not v["is_open"], -v["rating"], v["price"]))
+    return {"dishes": out[: int(limit or 24)], "count": len(out),
+            "cuisines": sorted({r["cuisine"] for r in STORE.restaurants.values()
+                                if r["city"] == user.get("city")})}
+
+
+def toggle_favorite(user: dict, kind: str, item_id: str) -> dict:
+    if kind not in ("dishes", "restaurants"):
+        raise ToolError("bad_favorite", "kind must be 'dishes' or 'restaurants'.")
+    item_id = str(item_id).upper()
+    exists = item_id in (STORE.dishes if kind == "dishes" else STORE.restaurants)
+    if not exists:
+        raise ToolError("not_found", f"No such {kind[:-1]}: {item_id}")
+    with STORE.lock:
+        favs = STORE.favorites.setdefault(user["id"], {"dishes": [], "restaurants": []})
+        if item_id in favs[kind]:
+            favs[kind].remove(item_id)
+            added = False
+        else:
+            favs[kind].append(item_id)
+            added = True
+    STORE.persist()
+    return {"added": added, "favorites": list_favorites(user)}
+
+
+def list_favorites(user: dict) -> dict:
+    favs = STORE.favorites.get(user["id"], {"dishes": [], "restaurants": []})
+    dishes = []
+    for did in favs["dishes"]:
+        dish = STORE.dishes.get(did)
+        if dish:
+            r = STORE.restaurants[dish["restaurant_id"]]
+            v = dish_view(user, dish)
+            v.update({"restaurant_name": r["name"], "cuisine": r["cuisine"]})
+            dishes.append(v)
+    restaurants = [restaurant_view(user, STORE.restaurants[rid])
+                   for rid in favs["restaurants"] if rid in STORE.restaurants]
+    return {"dishes": dishes, "restaurants": restaurants,
+            "dish_ids": favs["dishes"], "restaurant_ids": favs["restaurants"]}
+
+
+def reorder(user: dict, order_id: str) -> dict:
+    """One-click reorder: rebuilds the cart from a past order. Guardrails
+    and budget are re-checked per item; blocked items are reported."""
+    order = _own_order(user, order_id)
+    clear_cart(user)
+    added, skipped = [], []
+    for item in order["items"]:
+        try:
+            add_to_cart(user, item["dish_id"], item["quantity"])
+            added.append(item["name"])
+        except ToolError as exc:
+            skipped.append({"name": item["name"], "reason": exc.message})
+    return {"added": added, "skipped": skipped, "cart": cart_view(user)}
+
+
+_SEED_REVIEWERS = ["Aarav", "Priya", "Rohan", "Sneha", "Karan", "Meera", "Vikram", "Ananya"]
+_SEED_TEXTS = ["Food arrived hot and on time.", "Good portions for the price.",
+               "Taste was fresh, would order again.", "Packaging was neat, delivery quick.",
+               "Consistent quality every time.", "Spice level was just right."]
+
+
+def restaurant_reviews(user: dict, restaurant_id: str) -> dict:
+    r = STORE.restaurants.get(str(restaurant_id).upper())
+    if not r:
+        raise ToolError("restaurant_not_found", f"No restaurant with id {restaurant_id}")
+    seed = sum(ord(c) for c in r["id"])
+    seeded = [{"author": _SEED_REVIEWERS[(seed + i) % len(_SEED_REVIEWERS)],
+               "rating": max(3, min(5, round(r["rating"]) + (i % 2) - (1 if i == 2 else 0))),
+               "text": _SEED_TEXTS[(seed + i) % len(_SEED_TEXTS)], "seeded": True}
+              for i in range(3)]
+    mine = [rev for rev in STORE.reviews if rev["restaurant_id"] == r["id"]]
+    return {"restaurant": restaurant_view(user, r), "reviews": mine + seeded}
+
+
+def add_review(user: dict, restaurant_id: str, rating: int, text: str) -> dict:
+    r = STORE.restaurants.get(str(restaurant_id).upper())
+    if not r:
+        raise ToolError("restaurant_not_found", f"No restaurant with id {restaurant_id}")
+    rating = int(rating)
+    if rating < 1 or rating > 5:
+        raise ToolError("bad_rating", "Rating must be between 1 and 5.")
+    delivered = any(o["user_id"] == user["id"] and o["restaurant_id"] == r["id"]
+                    and order_status(o) == "delivered" for o in STORE.orders.values())
+    if not delivered:
+        raise ToolError("review_not_allowed",
+                        "You can review a restaurant after an order from it is delivered.")
+    review = {"restaurant_id": r["id"], "author": user["name"], "rating": rating,
+              "text": sanitize_text(str(text))[:300], "seeded": False,
+              "at": int(time.time())}
+    with STORE.lock:
+        STORE.reviews.append(review)
+    STORE.persist()
+    return {"review": review}
+
+
+def pay_order(user: dict, order_id: str, upi_id: str) -> dict:
+    """Dummy UPI payment: validates format, marks paid. No real money moves."""
+    if not re.fullmatch(r"[\w.\-]{2,}@[a-zA-Z]{2,}", str(upi_id or "").strip()):
+        raise ToolError("bad_upi", "Enter a valid UPI id like yourname@okhdfcbank.")
+    with STORE.lock:
+        order = _own_order(user, order_id)
+        if order["cancelled"]:
+            raise ToolError("cannot_pay", "A cancelled order cannot be paid.")
+        order["paid"] = True
+        order["payment_method"] = "UPI (dummy)"
+    STORE.notify(user, f"Payment of Rs {order['total']} received for order {order['id']} (dummy UPI).")
+    STORE.persist()
+    return {"order": order_view(user, order),
+            "message": f"Dummy UPI payment successful for order {order['id']}."}
+
+
+def list_notifications(user: dict) -> dict:
+    mine = [n for n in STORE.notifications if n["user_id"] == user["id"]]
+    return {"notifications": [{"text": n["text"], "at": n["at"]} for n in mine[-20:]][::-1]}
