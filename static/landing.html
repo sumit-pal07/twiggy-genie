@@ -46,6 +46,50 @@
   footer { border-top:1px solid var(--line); margin-top:64px; padding:32px 0 48px; text-align:center; }
   .shopname { font-size:22px; font-weight:800; }
   .ok { color:var(--ok); }
+
+  /* ---- Glassmorphism + transitions ---- */
+  :root { --glass:rgba(23,27,34,.55); --glass-strong:rgba(23,27,34,.75);
+          --glass-line:rgba(255,255,255,.14); --glass-shadow:0 8px 32px rgba(0,0,0,.35); }
+  body { min-height:100vh; background:
+      radial-gradient(1000px 550px at 8% -5%, rgba(255,122,69,.38), transparent 60%),
+      radial-gradient(850px 500px at 95% 5%, rgba(62,207,142,.22), transparent 60%),
+      radial-gradient(800px 650px at 50% 105%, rgba(120,90,255,.28), transparent 60%),
+      var(--bg); background-attachment:fixed; }
+  header { background:var(--glass); backdrop-filter:blur(16px) saturate(160%);
+           -webkit-backdrop-filter:blur(16px) saturate(160%);
+           border-bottom:1px solid var(--glass-line); box-shadow:var(--glass-shadow); }
+  .card, .chat, .faq { background:var(--glass); backdrop-filter:blur(18px) saturate(160%);
+           -webkit-backdrop-filter:blur(18px) saturate(160%);
+           border:1px solid var(--glass-line); border-radius:16px; box-shadow:var(--glass-shadow);
+           transition:transform .3s ease, box-shadow .3s ease, background .3s ease; }
+  .grid .card:hover, .stat:hover { transform:translateY(-4px); background:var(--glass-strong);
+           box-shadow:0 16px 40px rgba(0,0,0,.45); }
+  input, select { background:rgba(16,20,26,.55); border:1px solid var(--glass-line);
+           backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+           transition:border-color .25s ease, box-shadow .25s ease; }
+  input:focus, select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(255,122,69,.25); }
+  button, .cta, a { transition:transform .2s ease, box-shadow .25s ease, background .25s ease, color .2s ease; }
+  button:hover, .cta:hover { transform:translateY(-1px); box-shadow:0 6px 18px rgba(255,122,69,.4); }
+  button:active, .cta:active { transform:translateY(0) scale(.98); }
+  .faq button:hover { box-shadow:none; transform:none; color:var(--accent); }
+  .pill { background:var(--glass); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+          border:1px solid var(--glass-line); transition:transform .2s ease, border-color .2s ease; }
+  .pill:hover { transform:translateY(-1px); border-color:var(--accent); }
+  .bubble { backdrop-filter:blur(10px) saturate(150%); -webkit-backdrop-filter:blur(10px) saturate(150%); }
+  .bubble.them { background:rgba(32,38,47,.65); border:1px solid var(--glass-line); }
+  .dish { transition:background .25s ease; border-radius:8px; } .dish:hover { background:var(--glass); }
+  .dish img { transition:transform .3s ease; } .dish:hover img { transform:scale(1.06); }
+  .faq .ans { transition:opacity .3s ease; }
+  @keyframes fadeSlideIn { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:none; } }
+  section, header, footer { animation:fadeSlideIn .6s ease both; }
+  section:nth-of-type(2) { animation-delay:.08s; } section:nth-of-type(3) { animation-delay:.16s; }
+  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+    :root { --glass:rgba(23,27,34,.95); --glass-strong:#171b22; }
+    input, select { background:#10141a; } .bubble.them { background:#20262f; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; }
+  }
 </style>
 </head>
 <body>

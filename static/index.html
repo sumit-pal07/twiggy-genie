@@ -66,6 +66,57 @@
   .stars { color:#f5a623; letter-spacing:2px; }
   .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
   .tabs button.on { background:var(--accent); color:#16100c; }
+
+  /* ---- Glassmorphism + transitions ---- */
+  :root { --glass:rgba(23,27,34,.55); --glass-strong:rgba(23,27,34,.72);
+          --glass-line:rgba(255,255,255,.14); --glass-shadow:0 8px 32px rgba(0,0,0,.35);
+          --input:rgba(16,20,26,.55); --bubble:rgba(32,38,47,.6); }
+  html[data-theme="light"] { --glass:rgba(255,255,255,.55); --glass-strong:rgba(255,255,255,.75);
+          --glass-line:rgba(255,255,255,.65); --glass-shadow:0 8px 32px rgba(120,80,40,.18);
+          --input:rgba(255,250,243,.6); --bubble:rgba(241,233,221,.65); }
+  body { min-height:100vh; background:
+      radial-gradient(900px 500px at 10% -10%, rgba(255,122,69,.35), transparent 60%),
+      radial-gradient(800px 500px at 95% 0%, rgba(62,207,142,.22), transparent 60%),
+      radial-gradient(700px 600px at 50% 110%, rgba(120,90,255,.25), transparent 60%),
+      var(--bg); background-attachment:fixed; transition:background .4s ease, color .3s ease; }
+  header { position:sticky; top:0; z-index:20; background:var(--glass);
+           backdrop-filter:blur(16px) saturate(160%); -webkit-backdrop-filter:blur(16px) saturate(160%);
+           border-bottom:1px solid var(--glass-line); box-shadow:var(--glass-shadow); }
+  .card, .modal, .toast, #profileMenu { background:var(--glass);
+           backdrop-filter:blur(18px) saturate(160%); -webkit-backdrop-filter:blur(18px) saturate(160%);
+           border:1px solid var(--glass-line); border-radius:16px; box-shadow:var(--glass-shadow); }
+  #profileMenu, .modal { background:var(--glass-strong); }
+  .modal-bg { background:rgba(0,0,0,.45); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+  input, select, textarea { background:var(--input); border:1px solid var(--glass-line);
+           backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+           transition:border-color .25s ease, box-shadow .25s ease, background .25s ease; }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--accent);
+           box-shadow:0 0 0 3px rgba(255,122,69,.25); }
+  button, .chip, a.ghost { transition:transform .2s ease, box-shadow .25s ease, background .25s ease, color .2s ease, border-color .2s ease; }
+  button:hover, .chip:hover { transform:translateY(-1px); box-shadow:0 6px 18px rgba(255,122,69,.35); }
+  button:active, .chip:active { transform:translateY(0) scale(.98); }
+  button.ghost:hover, .chip:hover { background:var(--glass-strong); color:var(--text); border-color:var(--accent); }
+  .card { transition:transform .3s ease, box-shadow .3s ease; }
+  .dish-row, .cart-item { transition:background .25s ease; border-radius:8px; }
+  .dish-row:hover, .cart-item:hover { background:var(--glass); }
+  .tile { transition:transform .3s ease; } .dish-row:hover .tile { transform:scale(1.06); }
+  .heart { transition:transform .2s ease, color .2s ease; } .heart:hover { transform:scale(1.25); }
+  @keyframes fadeSlideIn { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
+  @keyframes popIn { from { opacity:0; transform:translateY(8px) scale(.97); } to { opacity:1; transform:none; } }
+  main .card, #authCard, header { animation:fadeSlideIn .55s ease both; }
+  main .card:nth-child(2) { animation-delay:.08s; }
+  .msg { animation:popIn .35s ease both; backdrop-filter:blur(10px) saturate(150%); -webkit-backdrop-filter:blur(10px) saturate(150%); }
+  .genie { border:1px solid var(--glass-line); }
+  .toast { animation:popIn .35s ease both; }
+  #profileMenu:not(.hidden), .modal { animation:popIn .3s ease both; transform-origin:top right; }
+  .modal { transform-origin:center; }
+  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+    :root { --glass:rgba(23,27,34,.94); --glass-strong:#171b22; --input:#10141a; --bubble:#20262f; }
+    html[data-theme="light"] { --glass:rgba(255,255,255,.94); --glass-strong:#ffffff; --input:#fffaf3; --bubble:#f1e9dd; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation:none !important; transition:none !important; }
+  }
 </style>
 </head>
 <body>
